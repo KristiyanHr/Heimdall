@@ -1,0 +1,30 @@
+# Secrets and local config: NEVER commit these
+.env
+*.local
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Java
+target/
+*.class
+
+# Node
+node_modules/
+dist/
+
+# Downloaded market data is regenerable, so it never goes in git
+/data/
+*.parquet
+
+# IDEs and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
