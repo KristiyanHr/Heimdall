@@ -1,5 +1,7 @@
 # Heimdall
 
+[![CI](https://github.com/KristiyanHr/heimdall/actions/workflows/ci.yml/badge.svg)](https://github.com/KristiyanHr/heimdall/actions/workflows/ci.yml)
+
 Algorithmic crypto trading system: **Python** strategy research and signals, **Java** execution with an independent risk guard, and a **React + TypeScript** dashboard.
 
 > ⚠️ **Status:** early development. Paper trading only. Nothing here is financial advice.
