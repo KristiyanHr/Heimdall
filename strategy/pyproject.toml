@@ -1,7 +1,7 @@
 [project]
 name = "heimdall-strategy"
 version = "0.1.0"
-description = "Add your description here"
+description = "Heimdall strategy research, backtesting and signal service"
 authors = [
     { name = "KristiyanHr", email = "20118@uktc-bg.com" }
 ]
