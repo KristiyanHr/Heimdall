@@ -6,7 +6,10 @@ authors = [
     { name = "KristiyanHr", email = "20118@uktc-bg.com" }
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "pandas>=3.1.2",
+    "pyarrow>=26.0.1",
+]
 
 [project.scripts]
 heimdall-strategy = "heimdall_strategy:main"
@@ -30,3 +33,4 @@ select = ["E", "F", "I", "B", "UP"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+filterwarnings = ["error"]
