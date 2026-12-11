@@ -12,6 +12,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from heimdall_strategy.indicators._checks import check_period
+
 
 def ema(prices: pd.Series, period: int) -> pd.Series:
     """Exponential moving average.
@@ -23,8 +25,7 @@ def ema(prices: pd.Series, period: int) -> pd.Series:
     The first value is seeded with the simple average of the first `period`
     prices (the TA-Lib convention), so the result starts at index period - 1.
     """
-    if period < 1:
-        raise ValueError(f"period must be at least 1, got {period}")
+    check_period(period)
     if prices.isna().any():
         raise ValueError("prices contain NaN; clean the data before computing indicators")
 

@@ -7,6 +7,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from heimdall_strategy.indicators.volatility import atr, true_range
+from tests.market_data import markets, periods
 
 
 def candles(rows: list[tuple[float, float, float]]) -> pd.DataFrame:
@@ -136,21 +137,6 @@ def test_rejects_missing_columns() -> None:
 
 
 # ---------------------------------------------------- properties (Hypothesis)
-
-
-@st.composite
-def markets(draw: st.DrawFn, max_size: int = 150) -> pd.DataFrame:
-    """Random but always valid candles: low <= close <= high, all prices positive."""
-    n = draw(st.integers(min_value=1, max_value=max_size))
-    lows = draw(st.lists(st.floats(1.0, 1e5), min_size=n, max_size=n))
-    ranges = draw(st.lists(st.floats(0.0, 1e4), min_size=n, max_size=n))
-    where = draw(st.lists(st.floats(0.0, 1.0), min_size=n, max_size=n))
-    high = [lo + r for lo, r in zip(lows, ranges, strict=True)]
-    close = [lo + w * r for lo, r, w in zip(lows, ranges, where, strict=True)]
-    return pd.DataFrame({"high": high, "low": lows, "close": close})
-
-
-periods = st.integers(min_value=1, max_value=40)
 
 
 @settings(max_examples=300, deadline=None)
