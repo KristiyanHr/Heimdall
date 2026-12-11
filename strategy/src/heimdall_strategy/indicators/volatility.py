@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from heimdall_strategy.indicators._checks import check_candles, check_period
+from heimdall_strategy.indicators._smoothing import wilder
 
 REQUIRED = ("high", "low", "close")
 
@@ -51,11 +52,4 @@ def atr(candles: pd.DataFrame, period: int) -> pd.Series:
 
     check_period(period)
     tr = true_range(candles).to_numpy()
-    out = np.full(len(tr), np.nan)
-    if len(tr) < period:
-        return pd.Series(out, index=candles.index)
-
-    out[period - 1] = tr[:period].mean()
-    for t in range(period, len(tr)):
-        out[t] = (out[t - 1] * (period - 1) + tr[t]) / period
-    return pd.Series(out, index=candles.index)
+    return pd.Series(wilder(tr, period), index=candles.index)
