@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--interval", choices=sorted(INTERVAL_MS), default="4h")
     bt.add_argument("--start", default="2018-01-01", help="first trading day (UTC)")
     bt.add_argument("--cash", type=float, default=10_000.0)
-    bt.add_argument("--fee", type=float, default=0.001, help="per side, 0.001 = 0.1%%")
+    bt.add_argument("--fee", type=float, default=0.0025, help="per side, 0.0025 = 0.25%% (Bitvavo taker)")
     bt.add_argument("--slippage", type=float, default=0.0005, help="per side")
     bt.add_argument("--data-dir", type=Path, default=default_data_dir())
 
