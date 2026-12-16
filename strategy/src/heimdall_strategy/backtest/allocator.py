@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Protocol
 
 from heimdall_strategy.backtest.broker import Costs
 
@@ -52,6 +53,14 @@ class Sizing:
     @classmethod
     def refuse(cls, reason: str) -> Sizing:
         return cls(quantity=None, refused=reason)
+
+
+class Allocator(Protocol):
+    """Anything that turns a signal into a position size, or refuses."""
+
+    def size(
+        self, entry_price: float, stop: float | None, equity: float, cash: float
+    ) -> Sizing: ...
 
 
 def affordable_quantity(cash: float, price: float, costs: Costs) -> float:
@@ -96,6 +105,39 @@ class RiskAllocator:
                 f"{self.rules.min_order_value:.2f}"
             )
         return Sizing(quantity=quantity, note=f"limited by {binding}")
+
+
+class AllInAllocator:
+    """Spend all available cash (up to the position cap). No stop needed.
+
+    Used by the baselines, which have no stops. A real strategy should use
+    RiskAllocator: all-in sizing means one bad gap can take a big bite.
+    """
+
+    def __init__(self, rules: RiskRules, costs: Costs) -> None:
+        self.rules = rules
+        self.costs = costs
+
+    def size(self, entry_price: float, stop: float | None, equity: float, cash: float) -> Sizing:
+        if not _positive(entry_price):
+            return Sizing.refuse(f"invalid entry price {entry_price}")
+        if not _positive(equity):
+            return Sizing.refuse(f"invalid equity {equity}")
+        if not (math.isfinite(cash) and cash >= 0):
+            return Sizing.refuse(f"invalid cash {cash}")
+
+        quantity = min(
+            affordable_quantity(cash, entry_price, self.costs),
+            equity * self.rules.max_position_fraction / entry_price,
+        )
+        if not (math.isfinite(quantity) and quantity > 0):
+            return Sizing.refuse("no cash to spend")
+        if quantity * entry_price < self.rules.min_order_value:
+            return Sizing.refuse(
+                f"order value {quantity * entry_price:.2f} is below the minimum "
+                f"{self.rules.min_order_value:.2f}"
+            )
+        return Sizing(quantity=quantity, note="all in")
 
 
 def _positive(x: float) -> bool:

@@ -6,7 +6,12 @@ import pytest
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from heimdall_strategy.backtest.allocator import RiskAllocator, RiskRules, affordable_quantity
+from heimdall_strategy.backtest.allocator import (
+    AllInAllocator,
+    RiskAllocator,
+    RiskRules,
+    affordable_quantity,
+)
 from heimdall_strategy.backtest.broker import Costs
 
 NO_COSTS = Costs(fee_rate=0.0, slippage=0.0)
@@ -193,3 +198,47 @@ def test_wider_stops_never_increase_size(entry: float, stop_frac: float, equity:
     assume(near.quantity is not None and far.quantity is not None)
 
     assert far.quantity <= near.quantity * (1 + 1e-12)
+
+
+# -------------------------------------------------------- all-in (baselines)
+
+
+def test_all_in_spends_all_cash_after_costs() -> None:
+    sizing = AllInAllocator(RiskRules(), COSTS).size(100, None, equity=10_000, cash=10_000)
+
+    assert sizing.quantity == pytest.approx(affordable_quantity(10_000, 100, COSTS))
+    assert "all in" in sizing.note
+
+
+def test_all_in_needs_no_stop_but_respects_the_position_cap() -> None:
+    sizing = AllInAllocator(RiskRules(max_position_fraction=0.5), NO_COSTS).size(
+        100, None, equity=10_000, cash=10_000
+    )
+
+    assert sizing.quantity == pytest.approx(50)
+
+
+def test_all_in_refuses_below_the_minimum() -> None:
+    sizing = AllInAllocator(RiskRules(min_order_value=10), NO_COSTS).size(
+        100, None, equity=5, cash=5
+    )
+
+    assert sizing.quantity is None
+    assert "minimum" in sizing.refused
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    entry=prices,
+    equity=st.floats(allow_nan=True, allow_infinity=True),
+    cash=st.floats(allow_nan=True, allow_infinity=True),
+)
+def test_all_in_output_is_always_clean(entry: float, equity: float, cash: float) -> None:
+    sizing = AllInAllocator(RiskRules(), COSTS).size(entry, None, equity, cash)
+
+    if sizing.quantity is None:
+        assert sizing.refused
+    else:
+        assert math.isfinite(sizing.quantity)
+        assert sizing.quantity > 0
+        assert sizing.quantity * entry * 1.0005 * 1.001 <= cash * (1 + 1e-12)
