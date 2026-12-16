@@ -6,10 +6,16 @@ from pathlib import Path
 
 import pandas as pd
 
+from heimdall_strategy.backtest.allocator import AllInAllocator, RiskRules
+from heimdall_strategy.backtest.broker import Costs, SimulatedBroker
+from heimdall_strategy.backtest.engine import BacktestConfig, run_backtest
+from heimdall_strategy.backtest.metrics import compute_metrics
+from heimdall_strategy.backtest.report import format_table, plot_equity
 from heimdall_strategy.data.binance import fetch_klines, make_client
 from heimdall_strategy.data.candles import INTERVAL_MS, validate_candles
 from heimdall_strategy.data.overview import plot, summarize
 from heimdall_strategy.data.storage import CandleStore
+from heimdall_strategy.strategies.baselines import BuyAndHold, EmaRegime
 
 DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT"]
 DEFAULT_START = "2017-01-01"
@@ -75,6 +81,62 @@ def inspect(store: CandleStore, symbols: list[str], interval: str, data_dir: Pat
     return 0
 
 
+def backtest(
+    store: CandleStore,
+    symbol: str,
+    interval: str,
+    start: str,
+    cash: float,
+    costs: Costs,
+    data_dir: Path,
+) -> int:
+    """Run the baselines on stored candles and print them side by side."""
+    if not store.exists(symbol, interval):
+        print(f"{symbol} {interval}: no data yet, run `download` first")
+        return 1
+    candles = store.load(symbol, interval)
+    start_ts = pd.Timestamp(start, tz="UTC")
+    strategies = {"Buy & hold": BuyAndHold(), "EMA regime (200)": EmaRegime(200)}
+
+    history = int((candles["open_time"] < start_ts).sum())
+    needed = max(s.warmup for s in strategies.values())
+    if history < needed:
+        print(
+            f"Not enough warm-up: {history} candles before {start}, the strategies need "
+            f"{needed}. Pick a later --start."
+        )
+        return 1
+
+    config = BacktestConfig(symbol=symbol, starting_cash=cash, start=start_ts)
+    results, curves, trade_rows = {}, {}, []
+    for name, strategy in strategies.items():
+        allocator = AllInAllocator(RiskRules(), costs)
+        result = run_backtest(candles, strategy, allocator, SimulatedBroker(costs), config)
+        open_since = result.position.entry_time if result.position else None
+        results[name] = compute_metrics(result.equity, result.trades, cash, open_since)
+        curves[name] = result.equity
+        trade_rows += [{"strategy": name, **vars(t)} for t in result.trades]
+
+    first, last = next(iter(curves.values())).index[[0, -1]]
+    print(
+        f"{symbol} {interval} | {first:%Y-%m-%d} -> {last:%Y-%m-%d} | start {cash:,.0f} USDT"
+        f" | fee {costs.fee_rate:.2%} + slippage {costs.slippage:.2%} per side\n"
+    )
+    print(format_table(results))
+
+    reports = data_dir / "reports"
+    chart = plot_equity(
+        curves, f"{symbol} {interval}", reports / f"backtest_{symbol}_{interval}.png"
+    )
+    trades_csv = reports / f"backtest_{symbol}_{interval}_trades.csv"
+    columns = ["strategy", "entry_time", "exit_time", "pnl", "exit_reason"]
+    pd.DataFrame(trade_rows, columns=None if trade_rows else columns).to_csv(
+        trades_csv, index=False
+    )
+    print(f"\nchart saved:  {chart}\ntrades saved: {trades_csv}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="heimdall-strategy")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -90,11 +152,25 @@ def main(argv: list[str] | None = None) -> int:
     ins.add_argument("--interval", choices=sorted(INTERVAL_MS), default="4h")
     ins.add_argument("--data-dir", type=Path, default=default_data_dir())
 
+    bt = commands.add_parser("backtest", help="run the baseline strategies on stored data")
+    bt.add_argument("--symbol", default="BTCUSDT")
+    bt.add_argument("--interval", choices=sorted(INTERVAL_MS), default="4h")
+    bt.add_argument("--start", default="2018-01-01", help="first trading day (UTC)")
+    bt.add_argument("--cash", type=float, default=10_000.0)
+    bt.add_argument("--fee", type=float, default=0.001, help="per side, 0.001 = 0.1%%")
+    bt.add_argument("--slippage", type=float, default=0.0005, help="per side")
+    bt.add_argument("--data-dir", type=Path, default=default_data_dir())
+
     args = parser.parse_args(argv)
     store = CandleStore(args.data_dir)
+    if args.command == "backtest":
+        costs = Costs(fee_rate=args.fee, slippage=args.slippage)
+        return backtest(
+            store, args.symbol.upper(), args.interval, args.start, args.cash, costs, args.data_dir
+        )
     symbols = [s.upper() for s in args.symbols]
     if args.command == "download":
         return download(store, symbols, args.interval, args.start)
     if args.command == "inspect":
         return inspect(store, symbols, args.interval, args.data_dir)
-    return 2
+    return 2  # pragma: no cover
