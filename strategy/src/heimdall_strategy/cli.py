@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from heimdall_strategy.backtest.allocator import AllInAllocator, RiskRules
+from heimdall_strategy.backtest.allocator import AllInAllocator, RiskAllocator, RiskRules
 from heimdall_strategy.backtest.broker import Costs, SimulatedBroker
 from heimdall_strategy.backtest.engine import BacktestConfig, run_backtest
 from heimdall_strategy.backtest.metrics import compute_metrics
@@ -16,6 +16,7 @@ from heimdall_strategy.data.candles import INTERVAL_MS, validate_candles
 from heimdall_strategy.data.overview import plot, summarize
 from heimdall_strategy.data.storage import CandleStore
 from heimdall_strategy.strategies.baselines import BuyAndHold, EmaRegime
+from heimdall_strategy.strategies.trend_breakout import TrendBreakout
 
 DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT"]
 DEFAULT_START = "2017-01-01"
@@ -96,10 +97,14 @@ def backtest(
         return 1
     candles = store.load(symbol, interval)
     start_ts = pd.Timestamp(start, tz="UTC")
-    strategies = {"Buy & hold": BuyAndHold(), "EMA regime (200)": EmaRegime(200)}
+    strategies = {
+        "Buy & hold": (BuyAndHold(), AllInAllocator),
+        "EMA regime (200)": (EmaRegime(200), AllInAllocator),
+        "Trend Breakout": (TrendBreakout(), RiskAllocator),
+    }
 
     history = int((candles["open_time"] < start_ts).sum())
-    needed = max(s.warmup for s in strategies.values())
+    needed = max(s.warmup for s, _ in strategies.values())
     if history < needed:
         print(
             f"Not enough warm-up: {history} candles before {start}, the strategies need "
@@ -109,8 +114,8 @@ def backtest(
 
     config = BacktestConfig(symbol=symbol, starting_cash=cash, start=start_ts)
     results, curves, trade_rows = {}, {}, []
-    for name, strategy in strategies.items():
-        allocator = AllInAllocator(RiskRules(), costs)
+    for name, (strategy, sizing) in strategies.items():
+        allocator = sizing(RiskRules(), costs)
         result = run_backtest(candles, strategy, allocator, SimulatedBroker(costs), config)
         open_since = result.position.entry_time if result.position else None
         results[name] = compute_metrics(result.equity, result.trades, cash, open_since)
@@ -157,7 +162,9 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--interval", choices=sorted(INTERVAL_MS), default="4h")
     bt.add_argument("--start", default="2018-01-01", help="first trading day (UTC)")
     bt.add_argument("--cash", type=float, default=10_000.0)
-    bt.add_argument("--fee", type=float, default=0.0025, help="per side, 0.0025 = 0.25%% (Bitvavo taker)")
+    bt.add_argument(
+        "--fee", type=float, default=0.0025, help="per side, 0.0025 = 0.25%% (Bitvavo taker)"
+    )
     bt.add_argument("--slippage", type=float, default=0.0005, help="per side")
     bt.add_argument("--data-dir", type=Path, default=default_data_dir())
 
