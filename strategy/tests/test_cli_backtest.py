@@ -72,3 +72,34 @@ def test_backtest_refuses_a_start_with_too_little_warm_up(tmp_path, capsys) -> N
 
     assert code == 1
     assert "warm-up" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ ablate
+
+
+def test_ablate_compares_every_variant_and_saves_reports(tmp_path, capsys) -> None:
+    store_fake_history(tmp_path)
+
+    code = cli.main(["ablate", "--symbol", "BTCUSDT", "--data-dir", str(tmp_path)])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    for variant in ("Full", "No trend filter", "No breakout", "No trend exit", "Fixed stop"):
+        assert variant in out
+    reports = tmp_path / "reports"
+    assert (reports / "ablate_BTCUSDT_4h.png").is_file()
+    trades = pd.read_csv(reports / "ablate_BTCUSDT_4h_trades.csv")
+    assert set(trades["strategy"]) <= set(cli.ablation_lineup())
+
+
+def test_ablation_lineup_removes_exactly_one_layer_per_variant() -> None:
+    lineup = cli.ablation_lineup()
+    full = lineup["Full"][0]
+    layers = ("trend_filter", "breakout", "trend_exit", "trailing_stop")
+
+    assert all(getattr(full, layer) for layer in layers)
+    for name, (strategy, _) in lineup.items():
+        if name == "Full":
+            continue
+        off = [layer for layer in layers if not getattr(strategy, layer)]
+        assert len(off) == 1, (name, off)

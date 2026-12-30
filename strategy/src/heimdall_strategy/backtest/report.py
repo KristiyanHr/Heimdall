@@ -11,7 +11,7 @@ import pandas as pd
 from heimdall_strategy.backtest.metrics import Metrics
 
 # Reference palette: categorical slots in fixed order; text and grid stay neutral.
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600"]
+SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
 TEXT = "#191919"
 TEXT_SECONDARY = "#666666"
 GRID = "#e6e6e6"
@@ -67,12 +67,15 @@ def format_table(results: dict[str, Metrics]) -> str:
     return "\n".join([line(header), rule, *(line(r) for r in cells)])
 
 
-def spread_labels(values: list[float], min_gap: float) -> list[float]:
+def spread_labels(
+    values: list[float], min_gap: float, lo: float | None = None, hi: float | None = None
+) -> list[float]:
     """Nudge label heights apart so no two are closer than min_gap. Keeps their order.
 
     Works in whatever space you pass (we pass log10 of equity, matching the log axis).
     Labels are pushed up from the bottom one, then the whole stack is re-centred
-    on the original values so labels stay as close to their lines as possible.
+    on the original values so labels stay as close to their lines as possible,
+    and finally slid back inside [lo, hi] (the visible axis) when given.
     """
     if not values:
         return []
@@ -81,9 +84,14 @@ def spread_labels(values: list[float], min_gap: float) -> list[float]:
     for i in order[1:]:
         placed.append(max(values[i], placed[-1] + min_gap))
     shift = (sum(placed) - sum(values[i] for i in order)) / len(values)
+    placed = [p - shift for p in placed]
+    if hi is not None and placed[-1] > hi:
+        placed = [p - (placed[-1] - hi) for p in placed]
+    if lo is not None and placed[0] < lo:
+        placed = [p + (lo - placed[0]) for p in placed]
     out = [0.0] * len(values)
     for rank, i in enumerate(order):
-        out[i] = placed[rank] - shift
+        out[i] = placed[rank]
     return out
 
 
@@ -95,13 +103,23 @@ def plot_equity(curves: dict[str, pd.Series], title: str, out: Path) -> Path:
     import matplotlib.pyplot as plt
     from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
+    if len(curves) > len(SERIES):
+        # Never recycle colours: two lines sharing one would be indistinguishable.
+        raise ValueError(f"at most {len(SERIES)} curves per chart, got {len(curves)}")
+    colors = SERIES[: len(curves)]
+
     fig, ax = plt.subplots(figsize=(10, 4.5))
-    ends = [math.log10(c.iloc[-1]) for c in curves.values()]
-    label_heights = spread_labels(ends, min_gap=0.07)  # ~0.07 decades = one text line
-    for (name, curve), color, height in zip(curves.items(), SERIES, label_heights, strict=False):
+    for (name, curve), color in zip(curves.items(), colors, strict=True):
         ax.plot(curve.index, curve.values, color=color, linewidth=1.4, label=name)
-        # Dot at the true end; the label sits beside it, nudged apart from the others,
-        # so identity never depends on colour alone and labels never overlap.
+    ax.set_yscale("log")
+
+    # End labels: a dot at the true value, the text beside it nudged apart from the
+    # others, so identity never depends on colour alone and labels never overlap.
+    # Spacing is a share of the visible height, so it works for wide and narrow ranges.
+    bottom, top = (math.log10(v) for v in ax.get_ylim())
+    ends = [math.log10(c.iloc[-1]) for c in curves.values()]
+    heights = spread_labels(ends, min_gap=0.05 * (top - bottom), lo=bottom, hi=top)
+    for (name, curve), color, height in zip(curves.items(), colors, heights, strict=True):
         ax.scatter([curve.index[-1]], [curve.iloc[-1]], color=color, s=24, zorder=3)
         ax.annotate(
             f" {name}: {curve.iloc[-1]:,.0f}",
@@ -112,7 +130,6 @@ def plot_equity(curves: dict[str, pd.Series], title: str, out: Path) -> Path:
             va="center",
         )
 
-    ax.set_yscale("log")
     ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 3.0, 5.0)))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
     ax.yaxis.set_minor_formatter(NullFormatter())

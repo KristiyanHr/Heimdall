@@ -188,6 +188,84 @@ def test_flat_market_never_trades() -> None:
     assert result.position is None
 
 
+# ------------------------------------------------------- ablation switches
+
+
+def test_name_says_which_layers_are_off() -> None:
+    assert TrendBreakout().name == "trend_breakout_200_20_3atr"
+    assert TrendBreakout(trend_exit=False, trailing_stop=False).name == (
+        "trend_breakout_200_20_3atr_no_trend_exit_no_trailing_stop"
+    )
+
+
+def test_without_trend_filter_a_breakout_below_the_ema_is_enough() -> None:
+    d = TrendBreakout(trend_filter=False).decide(row(110, trend=120, level=105, atr=2), None)
+
+    assert d.action is Action.ENTER
+
+
+def test_without_breakout_the_trend_alone_is_enough() -> None:
+    d = TrendBreakout(breakout=False).decide(row(110, trend=100, level=130, atr=2), None)
+
+    assert d.action is Action.ENTER
+
+
+def test_even_with_both_entry_filters_off_a_sane_stop_is_required() -> None:
+    bare = TrendBreakout(trend_filter=False, breakout=False)
+
+    assert bare.decide(row(110, trend=120, level=130, atr=2), None).action is Action.ENTER
+    assert bare.decide(row(110, trend=120, level=130, atr=0), None).action is Action.HOLD
+
+
+def test_without_trend_exit_only_the_stop_gets_you_out() -> None:
+    d = TrendBreakout(trend_exit=False, stop_atr=3.0).decide(
+        row(95, trend=100, level=105, atr=2), OPEN
+    )
+
+    assert d.action is Action.HOLD
+    assert d.stop == pytest.approx(89.0)  # still trailing; the engine ignores it below 90
+
+
+def test_without_trailing_the_entry_stop_never_moves() -> None:
+    d = TrendBreakout(trailing_stop=False).decide(row(130, trend=100, level=125, atr=4), OPEN)
+
+    assert d.action is Action.HOLD
+    assert d.stop is None
+
+
+def test_fixed_stop_still_exits_on_a_trend_break() -> None:
+    d = TrendBreakout(trailing_stop=False).decide(row(95, trend=100, level=105, atr=2), OPEN)
+
+    assert d.action is Action.EXIT
+
+
+# What may differ when ONE switch is off, given the default decision for the same row.
+# Anything else differing means the switch leaked into another rule.
+ONLY_CHANGES = {
+    "trend_filter": lambda default, pos: pos is None and default.reason == "no trend",
+    "breakout": lambda default, pos: pos is None and default.reason == "no breakout",
+    "trend_exit": lambda default, pos: pos is not None and default.action is Action.EXIT,
+    "trailing_stop": lambda default, pos: pos is not None and default.action is Action.HOLD,
+}
+
+
+@settings(max_examples=150, deadline=None)
+@given(df=markets(), switch=st.sampled_from(sorted(ONLY_CHANGES)))
+def test_a_switch_changes_only_its_own_rule(df: pd.DataFrame, switch: str) -> None:
+    small = {"trend_period": 5, "breakout_period": 5, "atr_period": 3}
+    full = TrendBreakout(**small)
+    ablated = TrendBreakout(**small, **{switch: False})
+    prepared = full.prepare(with_times(df))
+    pd.testing.assert_frame_equal(prepared, ablated.prepare(with_times(df)))
+
+    for _, r in prepared.iterrows():
+        for position in (None, OPEN):
+            default, changed = full.decide(r, position), ablated.decide(r, position)
+            # Compare what the engine acts on; the reason text may name the variant.
+            if (default.action, default.stop) != (changed.action, changed.stop):
+                assert ONLY_CHANGES[switch](default, position), (switch, default, changed)
+
+
 # ---------------------------------------------------- properties (Hypothesis)
 
 
@@ -204,6 +282,10 @@ params = st.fixed_dictionaries(
         "breakout_period": st.integers(1, 30),
         "atr_period": st.integers(1, 30),
         "stop_atr": st.floats(0.5, 6.0),
+        "trend_filter": st.booleans(),
+        "breakout": st.booleans(),
+        "trend_exit": st.booleans(),
+        "trailing_stop": st.booleans(),
     }
 )
 

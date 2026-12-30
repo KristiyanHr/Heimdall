@@ -13,6 +13,14 @@ While in a trade:
 
 Every input is a column computed in prepare(), so decide() stays a pure
 function of one row. That is what keeps backtest and live identical.
+
+Ablation switches: each layer can be turned off to measure what it adds.
+  trend_filter=False   enter on a breakout even below the EMA
+  breakout=False       enter whenever the trend filter says yes
+  trend_exit=False     ignore the EMA once in a trade; only the stop gets you out
+  trailing_stop=False  keep the entry stop forever (it never moves up)
+Turning a switch off changes ONLY that rule; the tests prove it. All variants
+wait for every indicator to warm up, so they trade over exactly the same candles.
 """
 
 from __future__ import annotations
@@ -35,6 +43,11 @@ class TrendBreakout:
         breakout_period: int = 20,
         atr_period: int = 14,
         stop_atr: float = 3.0,
+        *,
+        trend_filter: bool = True,
+        breakout: bool = True,
+        trend_exit: bool = True,
+        trailing_stop: bool = True,
     ) -> None:
         for name, value in (
             ("trend_period", trend_period),
@@ -50,7 +63,18 @@ class TrendBreakout:
         self.breakout_period = breakout_period
         self.atr_period = atr_period
         self.stop_atr = stop_atr
-        self.name = f"trend_breakout_{trend_period}_{breakout_period}_{stop_atr:g}atr"
+        self.trend_filter = trend_filter
+        self.breakout = breakout
+        self.trend_exit = trend_exit
+        self.trailing_stop = trailing_stop
+        switches = {
+            "trend_filter": trend_filter,
+            "breakout": breakout,
+            "trend_exit": trend_exit,
+            "trailing_stop": trailing_stop,
+        }
+        off = "".join(f"_no_{name}" for name, on in switches.items() if not on)
+        self.name = f"trend_breakout_{trend_period}_{breakout_period}_{stop_atr:g}atr{off}"
         # previous_channel needs one extra candle: it looks at the N candles BEFORE this one.
         self.warmup = max(trend_period, breakout_period + 1, atr_period)
 
@@ -74,16 +98,17 @@ class TrendBreakout:
         stop_ok = volatility > 0 and stop > 0
 
         if position is not None:
-            if close < trend:
+            if self.trend_exit and close < trend:
                 return Decision(
                     Action.EXIT, reason=f"close {close:.2f} below trend EMA {trend:.2f}"
                 )
             # Trail the stop. If ATR is broken this candle, keep the old stop rather than guess.
-            return Decision(Action.HOLD, stop=stop if stop_ok else None)
+            trail = self.trailing_stop and stop_ok
+            return Decision(Action.HOLD, stop=stop if trail else None)
 
-        if not close > trend:
+        if self.trend_filter and not close > trend:
             return Decision(Action.HOLD, reason="no trend")
-        if not close > level:
+        if self.breakout and not close > level:
             return Decision(Action.HOLD, reason="no breakout")
         if not stop_ok:
             # ATR = 0 means "no stop distance" -> infinite size. A stop <= 0 is meaningless.
@@ -94,5 +119,7 @@ class TrendBreakout:
             reason=(
                 f"close {close:.2f} > {self.breakout_period}-high {level:.2f}"
                 f" and > EMA {trend:.2f}; stop {stop:.2f}"
+                if self.trend_filter and self.breakout
+                else f"close {close:.2f} ({self.name}); stop {stop:.2f}"
             ),
         )

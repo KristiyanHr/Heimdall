@@ -95,3 +95,19 @@ def test_spread_labels_handles_empty_and_identical() -> None:
     assert spread_labels([], min_gap=0.1) == []
     out = spread_labels([5.0, 5.0, 5.0], min_gap=0.1)
     assert sorted(out) == pytest.approx([4.9, 5.0, 5.1])
+
+
+def test_spread_labels_stays_inside_the_axis() -> None:
+    # Three labels at the very top must slide down, not get pushed off the chart.
+    out = spread_labels([10.0, 10.0, 10.0], min_gap=0.5, lo=0.0, hi=10.0)
+
+    assert max(out) <= 10.0
+    assert sorted(out) == pytest.approx([9.0, 9.5, 10.0])
+
+
+def test_plot_refuses_more_curves_than_colours(tmp_path) -> None:
+    index = pd.date_range("2024-01-01", periods=3, freq="D", tz="UTC")
+    curves = {f"s{i}": pd.Series([1.0, 2.0, 3.0], index=index) for i in range(6)}
+
+    with pytest.raises(ValueError, match="at most"):
+        plot_equity(curves, "too many", tmp_path / "x.png")
