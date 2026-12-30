@@ -3,9 +3,10 @@
 import math
 
 import pandas as pd
+import pytest
 
 from heimdall_strategy.backtest.metrics import Metrics
-from heimdall_strategy.backtest.report import format_table, plot_equity
+from heimdall_strategy.backtest.report import format_table, plot_equity, spread_labels
 
 T0 = pd.Timestamp("2024-01-01", tz="UTC")
 
@@ -70,3 +71,27 @@ def test_plot_equity_saves_a_file(tmp_path) -> None:
 
     assert out.is_file()
     assert out.stat().st_size > 0
+
+
+# ------------------------------------------------------------- label spacing
+
+
+def test_spread_labels_leaves_distant_labels_alone() -> None:
+    assert spread_labels([1.0, 2.0, 3.0], min_gap=0.1) == pytest.approx([1.0, 2.0, 3.0])
+
+
+def test_spread_labels_pushes_close_labels_apart_and_keeps_order() -> None:
+    # Buy & hold 17,839 vs Trend breakout 16,643: on a log axis, almost the same height.
+    values = [math.log10(17_839), math.log10(253_000), math.log10(16_643)]
+    out = spread_labels(values, min_gap=0.07)
+
+    ranked = sorted(out)
+    assert all(b - a >= 0.07 - 1e-12 for a, b in zip(ranked, ranked[1:], strict=False))
+    assert out[2] < out[0] < out[1]  # same order as the lines
+    assert out[1] == pytest.approx(values[1], abs=0.07)  # far label barely moves
+
+
+def test_spread_labels_handles_empty_and_identical() -> None:
+    assert spread_labels([], min_gap=0.1) == []
+    out = spread_labels([5.0, 5.0, 5.0], min_gap=0.1)
+    assert sorted(out) == pytest.approx([4.9, 5.0, 5.1])

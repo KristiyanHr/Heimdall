@@ -67,6 +67,26 @@ def format_table(results: dict[str, Metrics]) -> str:
     return "\n".join([line(header), rule, *(line(r) for r in cells)])
 
 
+def spread_labels(values: list[float], min_gap: float) -> list[float]:
+    """Nudge label heights apart so no two are closer than min_gap. Keeps their order.
+
+    Works in whatever space you pass (we pass log10 of equity, matching the log axis).
+    Labels are pushed up from the bottom one, then the whole stack is re-centred
+    on the original values so labels stay as close to their lines as possible.
+    """
+    if not values:
+        return []
+    order = sorted(range(len(values)), key=values.__getitem__)
+    placed = [values[order[0]]]
+    for i in order[1:]:
+        placed.append(max(values[i], placed[-1] + min_gap))
+    shift = (sum(placed) - sum(values[i] for i in order)) / len(values)
+    out = [0.0] * len(values)
+    for rank, i in enumerate(order):
+        out[i] = placed[rank] - shift
+    return out
+
+
 def plot_equity(curves: dict[str, pd.Series], title: str, out: Path) -> Path:
     """Equity curves on one log-scale panel: same unit (USDT), so one axis is honest."""
     import matplotlib
@@ -76,13 +96,17 @@ def plot_equity(curves: dict[str, pd.Series], title: str, out: Path) -> Path:
     from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
     fig, ax = plt.subplots(figsize=(10, 4.5))
-    for (name, curve), color in zip(curves.items(), SERIES, strict=False):
+    ends = [math.log10(c.iloc[-1]) for c in curves.values()]
+    label_heights = spread_labels(ends, min_gap=0.07)  # ~0.07 decades = one text line
+    for (name, curve), color, height in zip(curves.items(), SERIES, label_heights, strict=False):
         ax.plot(curve.index, curve.values, color=color, linewidth=1.4, label=name)
-        # Direct label at the line's end, so identity never depends on colour alone.
+        # Dot at the true end; the label sits beside it, nudged apart from the others,
+        # so identity never depends on colour alone and labels never overlap.
         ax.scatter([curve.index[-1]], [curve.iloc[-1]], color=color, s=24, zorder=3)
         ax.annotate(
             f" {name}: {curve.iloc[-1]:,.0f}",
-            (curve.index[-1], curve.iloc[-1]),
+            xy=(curve.index[-1], curve.iloc[-1]),
+            xytext=(curve.index[-1], 10**height),
             color=TEXT,
             fontsize=9,
             va="center",
