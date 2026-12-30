@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from heimdall_strategy import cli
 from heimdall_strategy.data.storage import CandleStore
@@ -84,7 +85,7 @@ def test_ablate_compares_every_variant_and_saves_reports(tmp_path, capsys) -> No
 
     out = capsys.readouterr().out
     assert code == 0
-    for variant in ("Full", "No trend filter", "No breakout", "No trend exit", "Fixed stop"):
+    for variant in ("Base", "No trend filter", "No breakout", "No trend exit", "No trailing stop"):
         assert variant in out
     reports = tmp_path / "reports"
     assert (reports / "ablate_BTCUSDT_4h.png").is_file()
@@ -92,14 +93,29 @@ def test_ablate_compares_every_variant_and_saves_reports(tmp_path, capsys) -> No
     assert set(trades["strategy"]) <= set(cli.ablation_lineup())
 
 
-def test_ablation_lineup_removes_exactly_one_layer_per_variant() -> None:
-    lineup = cli.ablation_lineup()
-    full = lineup["Full"][0]
-    layers = ("trend_filter", "breakout", "trend_exit", "trailing_stop")
+def test_ablate_from_a_different_base(tmp_path, capsys) -> None:
+    store_fake_history(tmp_path)
 
-    assert all(getattr(full, layer) for layer in layers)
-    for name, (strategy, _) in lineup.items():
-        if name == "Full":
-            continue
-        off = [layer for layer in layers if not getattr(strategy, layer)]
-        assert len(off) == 1, (name, off)
+    code = cli.main(["ablate", "--off", "trailing_stop", "--data-dir", str(tmp_path)])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "With trailing stop" in out  # the removed layer is offered back
+    assert "No trailing stop" not in out
+
+
+def test_each_variant_flips_exactly_one_layer_of_the_base() -> None:
+    for base_off in [(), ("trailing_stop",), ("breakout", "trend_exit")]:
+        lineup = cli.ablation_lineup(base_off)
+        base = lineup["Base"][0]
+        assert [layer for layer in cli.LAYERS if not getattr(base, layer)] == list(base_off)
+        for name, (strategy, _) in lineup.items():
+            if name == "Base":
+                continue
+            flipped = [x for x in cli.LAYERS if getattr(strategy, x) != getattr(base, x)]
+            assert len(flipped) == 1, (base_off, name, flipped)
+
+
+def test_ablation_rejects_unknown_layers() -> None:
+    with pytest.raises(ValueError, match="unknown layers"):
+        cli.ablation_lineup(("trailing_stopp",))

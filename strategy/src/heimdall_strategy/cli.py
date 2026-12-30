@@ -96,15 +96,26 @@ def baselines_lineup() -> Lineup:
     }
 
 
-def ablation_lineup() -> Lineup:
-    """The full strategy, then the same strategy with ONE layer removed each time."""
-    return {
-        "Full": (TrendBreakout(), RiskAllocator),
-        "No trend filter": (TrendBreakout(trend_filter=False), RiskAllocator),
-        "No breakout": (TrendBreakout(breakout=False), RiskAllocator),
-        "No trend exit": (TrendBreakout(trend_exit=False), RiskAllocator),
-        "Fixed stop": (TrendBreakout(trailing_stop=False), RiskAllocator),
-    }
+LAYERS = ("trend_filter", "breakout", "trend_exit", "trailing_stop")
+
+
+def ablation_lineup(base_off: tuple[str, ...] = ()) -> Lineup:
+    """A base strategy, then the base with ONE layer flipped each time.
+
+    base_off lists the layers the base already runs without, e.g. ("trailing_stop",).
+    Layers that are on get switched off ("No ..."); layers that are off get switched
+    back on ("With ..."), so we also see what re-adding a removed layer would do.
+    """
+    unknown = set(base_off) - set(LAYERS)
+    if unknown:
+        raise ValueError(f"unknown layers {sorted(unknown)}, choose from {LAYERS}")
+    base = {layer: layer not in base_off for layer in LAYERS}
+    lineup: Lineup = {"Base": (TrendBreakout(**base), RiskAllocator)}
+    for layer in LAYERS:
+        flipped = {**base, layer: not base[layer]}
+        label = f"{'No' if base[layer] else 'With'} {layer.replace('_', ' ')}"
+        lineup[label] = (TrendBreakout(**flipped), RiskAllocator)
+    return lineup
 
 
 def compare(
@@ -193,12 +204,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         bt.add_argument("--slippage", type=float, default=0.0005, help="per side")
         bt.add_argument("--data-dir", type=Path, default=default_data_dir())
-
+        if command == "ablate":
+            bt.add_argument(
+                "--off",
+                action="append",
+                choices=LAYERS,
+                default=[],
+                help="layer the base runs without (repeatable), e.g. --off trailing_stop",
+            )
     args = parser.parse_args(argv)
     store = CandleStore(args.data_dir)
     if args.command in lineups:
         costs = Costs(fee_rate=args.fee, slippage=args.slippage)
-        lineup = lineups[args.command][1]()
+        if args.command == "ablate":
+            lineup = ablation_lineup(tuple(args.off))
+        else:
+            lineup = baselines_lineup()
         return compare(
             store,
             lineup,
